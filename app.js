@@ -83,6 +83,12 @@ const Utils = {
 // ==========================================
 // 3. UI 与 DOM 操作 (UI Layer)
 // ==========================================
+function clampMobileSheetHeight(height) {
+  const minHeight = Math.round(window.innerHeight * 0.28);
+  const maxHeight = Math.round(window.innerHeight * 0.82);
+  return Math.max(minHeight, Math.min(maxHeight, height));
+}
+
 function applyMobileModeLayout() {
   const els = {
     map: document.getElementById('map'),
@@ -110,8 +116,8 @@ function applyMobileModeLayout() {
     els.introCard.classList.add('collapsed');
 
     if (State.mobileSheetHeightPx) {
-      els.selectedCard.style.height = `${State.mobileSheetHeightPx}px`;
-    } else if (!els.selectedCard.style.height) {
+      els.selectedCard.style.height = `${clampMobileSheetHeight(State.mobileSheetHeightPx)}px`;
+    } else {
       els.selectedCard.style.height = '46vh';
     }
   } else {
@@ -202,12 +208,9 @@ function bindMobileSheetResize() {
   let startHeight = 0;
   let dragging = false;
 
-  const minHeight = () => Math.round(window.innerHeight * 0.28);
-  const maxHeight = () => Math.round(window.innerHeight * 0.82);
-
   const updateHeight = (clientY) => {
     const delta = startY - clientY;
-    const next = Math.max(minHeight(), Math.min(maxHeight(), startHeight + delta));
+    const next = clampMobileSheetHeight(startHeight + delta);
     State.mobileSheetHeightPx = next;
     card.style.height = `${next}px`;
   };
@@ -439,7 +442,7 @@ function showProvinceDetails(provinceName) {
 // ==========================================
 function animateSelectedCardUpdate(updateFn) {
   const card = document.getElementById('selectedCard');
-  if (!card) return updateFn();
+  if (!card || Utils.isMobileViewport()) return updateFn();
 
   State.selectedCardAnimToken++;
   const myToken = State.selectedCardAnimToken;
@@ -457,13 +460,17 @@ function animateSelectedCardUpdate(updateFn) {
   void card.offsetHeight; // 强制回流
 
   requestAnimationFrame(() => {
-    if (myToken !== State.selectedCardAnimToken) return;
+    if (myToken !== State.selectedCardAnimToken || Utils.isMobileViewport()) return;
     card.style.height = `${targetHeight}px`;
   });
 
   const clear = () => {
     if (myToken !== State.selectedCardAnimToken) return;
-    card.style.height = '';
+    if (Utils.isMobileViewport()) {
+      applyMobileModeLayout();
+    } else {
+      card.style.height = '';
+    }
     card.classList.remove('switching');
     card.removeEventListener('transitionend', clear);
   };
