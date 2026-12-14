@@ -15,6 +15,9 @@ const State = {
   
   // UI 状态
   selectedCardAnimToken: 0,
+  introAnimToken: 0,
+  introCleanupCancel: null,
+  lastMobileViewport: null,
   activeBubbleState: null,
   bubbleAnimToken: 0,
   invertCtrlBubble: false,
@@ -41,7 +44,7 @@ const State = {
 // 2. 核心工具函数 (Utils)
 // ==========================================
 const Utils = {
-  isMobileViewport: () => window.matchMedia('(max-width: 720px)').matches,
+  isMobileViewport: () => window.matchMedia('(max-width: 720px), (max-width: 1024px) and (max-height: 500px)').matches,
   extractUrl: (item) => {
     const source = `${item?.name || ''} ${item?.raw_text || ''} ${item?.info || ''}`;
     const match = source.match(/https?:\/\/[^\s]+|discord\.gg\/[^\s]+|discord\.com\/invite\/[^\s]+/i);
@@ -84,56 +87,44 @@ const Utils = {
 // 3. UI 与 DOM 操作 (UI Layer)
 // ==========================================
 function clampMobileSheetHeight(height) {
-  const minHeight = Math.round(window.innerHeight * 0.28);
-  const maxHeight = Math.round(window.innerHeight * 0.82);
-  return Math.max(minHeight, Math.min(maxHeight, height));
+  const available = document.getElementById('map').clientHeight || window.innerHeight;
+  return Math.max(Math.round(available * 0.28), Math.min(Math.floor(available * 0.82), height));
 }
 
 function applyMobileModeLayout() {
-  const els = {
-    map: document.getElementById('map'),
-    selectedCard: document.getElementById('selectedCard'),
-    overseasBtn: document.getElementById('overseasToggleBtn'),
-    sheetHandle: document.getElementById('mobileSheetHandle'),
-    controlCard: document.getElementById('controlCard'),
-    introCard: document.getElementById('introCard')
-  };
-  if (!els.map || !els.selectedCard || !els.overseasBtn || !els.controlCard || !els.introCard || !els.sheetHandle) return;
+  const map = document.getElementById('map');
+  const card = document.getElementById('selectedCard');
+  const actions = document.getElementById('mobileSheetActions');
+  const handle = document.getElementById('mobileSheetHandle');
+  const controlCard = document.getElementById('controlCard');
+  if (!map || !card || !actions || !handle || !controlCard) return;
 
-  const nonRegionalBtn = document.getElementById('nonRegionalToggleBtn');
+  const buttons = ['overseasToggleBtn', 'nonRegionalToggleBtn']
+    .map(id => document.getElementById(id)).filter(Boolean);
+  const isMobile = Utils.isMobileViewport();
+  const viewportChanged = State.lastMobileViewport !== isMobile;
+  State.lastMobileViewport = isMobile;
 
-  if (Utils.isMobileViewport()) {
-    if (els.overseasBtn.parentElement !== els.selectedCard || els.sheetHandle.parentElement !== els.selectedCard) {
-      els.selectedCard.insertBefore(els.sheetHandle, els.selectedCard.firstChild);
-      els.selectedCard.insertBefore(els.overseasBtn, els.sheetHandle.nextSibling);
-      if (nonRegionalBtn) {
-        els.selectedCard.insertBefore(nonRegionalBtn, els.overseasBtn.nextSibling);
-      }
+  if (isMobile) {
+    if (handle.parentElement !== card) card.insertBefore(handle, actions);
+    for (const button of buttons) {
+      if (button.parentElement !== actions) actions.appendChild(button);
+      button.classList.add('mobile-inside');
     }
-    els.overseasBtn.classList.add('mobile-inside');
-    nonRegionalBtn?.classList.add('mobile-inside');
-    els.controlCard.classList.add('mobile-hidden');
-    els.introCard.classList.add('collapsed');
-
-    if (State.mobileSheetHeightPx) {
-      els.selectedCard.style.height = `${clampMobileSheetHeight(State.mobileSheetHeightPx)}px`;
-    } else {
-      els.selectedCard.style.height = '46vh';
+    controlCard.classList.add('mobile-hidden');
+    if (viewportChanged) {
+      setIntroCollapsed(true, { animate: false });
     }
+    card.style.height = State.mobileSheetHeightPx === null ? '' :
+      `${clampMobileSheetHeight(State.mobileSheetHeightPx)}px`;
   } else {
-    if (els.overseasBtn.parentElement !== els.map) {
-      els.map.insertBefore(els.overseasBtn, els.controlCard);
+    for (const button of buttons) {
+      if (button.parentElement !== map) map.insertBefore(button, controlCard);
+      button.classList.remove('mobile-inside');
     }
-    if (nonRegionalBtn && nonRegionalBtn.parentElement !== els.map) {
-      els.map.insertBefore(nonRegionalBtn, els.controlCard);
-    }
-    if (els.sheetHandle.parentElement !== els.map) {
-      els.map.insertBefore(els.sheetHandle, els.controlCard);
-    }
-    els.overseasBtn.classList.remove('mobile-inside');
-    nonRegionalBtn?.classList.remove('mobile-inside');
-    els.controlCard.classList.remove('mobile-hidden');
-    els.selectedCard.style.height = '';
+    if (handle.parentElement !== map) map.insertBefore(handle, controlCard);
+    controlCard.classList.remove('mobile-hidden');
+    card.style.height = '';
   }
 }
 
@@ -158,7 +149,7 @@ function updateThemeSwitchUI() {
   const themeSwitch = document.getElementById('themeSwitch');
   const label = document.getElementById('themeSwitchLabel');
   const effectiveTheme = getPreferredTheme();
-  if (themeSwitch) themeSwitch.checked = effectiveTheme === 'dark';
+  if (themeSwitch) themeSwitch.selected = effectiveTheme === 'dark';
   if (label) {
     label.textContent = State.themePreference === 'system'
       ? `暗黑模式（跟随系统：${effectiveTheme === 'dark' ? '开' : '关'}）`
@@ -234,6 +225,7 @@ function bindMobileSheetResize() {
     document.removeEventListener('mouseup', stopDrag);
     document.removeEventListener('touchmove', onTouchMove);
     document.removeEventListener('touchend', stopDrag);
+    document.removeEventListener('touchcancel', stopDrag);
   };
 
   const startDrag = (clientY) => {
@@ -245,6 +237,7 @@ function bindMobileSheetResize() {
     document.addEventListener('mouseup', stopDrag);
     document.addEventListener('touchmove', onTouchMove, { passive: false });
     document.addEventListener('touchend', stopDrag);
+    document.addEventListener('touchcancel', stopDrag);
   };
 
   handle.addEventListener('mousedown', (e) => startDrag(e.clientY));
@@ -260,6 +253,7 @@ function setGlobalSearchEnabled(enabled, options = { resetToDefault: false }) {
   const btn = document.getElementById('globalSearchBtn');
   
   if (btn) {
+    btn.selected = State.globalSearchEnabled;
     btn.classList.toggle('active', State.globalSearchEnabled);
     btn.setAttribute('aria-pressed', State.globalSearchEnabled ? 'true' : 'false');
   }
@@ -298,8 +292,9 @@ function updateSortButtonView() {
     const targetConfig = config[key.split('_')[0] + (key.includes('desc') ? '_desc' : (key === 'default' ? '' : '_asc'))] || config[key];
     
     if (targetConfig) {
-      btn.textContent = targetConfig.text;
-      if (targetConfig.active) btn.classList.add('active');
+      btn.label = targetConfig.text;
+      btn.selected = targetConfig.active;
+      btn.classList.toggle('active', targetConfig.active);
       btn.setAttribute('data-sort', targetConfig.next);
     }
   });
@@ -372,7 +367,7 @@ function renderGroupList(rows) {
           </div>
         <div class="group-info-row">
           <p class="${infoClass}" ${infoAttrs}>${info}</p>
-          <button class="copy-btn" ${buttonAttrs} type="button">${actionText}</button>
+          <md-filled-tonal-button class="copy-btn" ${buttonAttrs}>${actionText}</md-filled-tonal-button>
         </div>
         <p class="group-meta">${verifyMeta}</p>
       </article>
@@ -440,8 +435,120 @@ function showProvinceDetails(provinceName) {
 // ==========================================
 // 4. 动画与气泡交互 (Animations & Bubble)
 // ==========================================
+function syncIntroA11y(isCollapsed) {
+  const closeBtn = document.getElementById('introCloseBtn');
+  const expandBtn = document.getElementById('introExpandBtn');
+  const content = document.getElementById('introCardContent');
+
+  if (closeBtn) closeBtn.setAttribute('aria-expanded', String(!isCollapsed));
+  if (expandBtn) {
+    expandBtn.setAttribute('aria-expanded', String(isCollapsed));
+    expandBtn.setAttribute('aria-hidden', String(!isCollapsed));
+    expandBtn.tabIndex = isCollapsed ? 0 : -1;
+  }
+  if (content) {
+    content.inert = isCollapsed;
+    content.setAttribute('aria-hidden', String(isCollapsed));
+  }
+}
+
+function setIntroCollapsed(shouldCollapse, { animate = true } = {}) {
+  const card = document.getElementById('introCard');
+  if (!card) return;
+
+  const isCurrentlyCollapsed = card.classList.contains('collapsed');
+  const isAnimating = card.classList.contains('intro-animating');
+  if (isCurrentlyCollapsed === shouldCollapse && !isAnimating) {
+    syncIntroA11y(shouldCollapse);
+    return;
+  }
+
+  State.introAnimToken++;
+  const myToken = State.introAnimToken;
+
+  if (typeof State.introCleanupCancel === 'function') {
+    State.introCleanupCancel();
+    State.introCleanupCancel = null;
+  }
+
+  if (!animate) {
+    card.classList.add('intro-instant');
+    card.classList.remove('intro-animating');
+    card.classList.toggle('collapsed', shouldCollapse);
+    card.style.width = '';
+    card.style.height = '';
+    syncIntroA11y(shouldCollapse);
+    void card.offsetHeight;
+    card.classList.remove('intro-instant');
+    return;
+  }
+
+  const startRect = card.getBoundingClientRect();
+  card.classList.add('intro-measuring', 'intro-animating');
+
+  let targetWidth = '';
+  let targetHeight = '';
+  let targetHeightNum = shouldCollapse ? (Utils.isMobileViewport() ? 84 : 92) : 0;
+
+  if (!shouldCollapse) {
+    const wasCollapsed = card.classList.contains('collapsed');
+    card.classList.remove('collapsed');
+    card.style.width = '';
+    card.style.height = '';
+    const targetRect = card.getBoundingClientRect();
+    targetWidth = `${targetRect.width}px`;
+    targetHeight = `${targetRect.height}px`;
+    targetHeightNum = targetRect.height;
+    if (wasCollapsed) card.classList.add('collapsed');
+  }
+
+  card.style.width = `${startRect.width}px`;
+  card.style.height = `${startRect.height}px`;
+  void card.offsetHeight;
+  card.classList.remove('intro-measuring');
+
+  syncIntroA11y(shouldCollapse);
+
+  requestAnimationFrame(() => {
+    if (myToken !== State.introAnimToken) return;
+    card.classList.toggle('collapsed', shouldCollapse);
+    card.style.width = targetWidth;
+    card.style.height = targetHeight;
+
+    let finished = false;
+    let fallbackTimer = null;
+
+    const cleanup = (e) => {
+      if (e) {
+        if (e.target !== card) return;
+        const expectedProp = Math.abs(startRect.height - targetHeightNum) >= 1 ? 'height' : 'width';
+        if (e.propertyName !== expectedProp) return;
+      }
+      if (finished) return;
+      finished = true;
+      clearTimeout(fallbackTimer);
+      card.removeEventListener('transitionend', cleanup);
+      if (myToken !== State.introAnimToken) return;
+      State.introCleanupCancel = null;
+      card.style.width = '';
+      card.style.height = '';
+      card.classList.remove('intro-animating');
+    };
+
+    State.introCleanupCancel = () => {
+      finished = true;
+      clearTimeout(fallbackTimer);
+      card.removeEventListener('transitionend', cleanup);
+    };
+
+    card.addEventListener('transitionend', cleanup);
+    fallbackTimer = setTimeout(() => cleanup(), 1200);
+  });
+}
+
 function animateSelectedCardUpdate(updateFn) {
   const card = document.getElementById('selectedCard');
+  // The mobile sheet owns its height (including the user's drag setting).
   if (!card || Utils.isMobileViewport()) return updateFn();
 
   State.selectedCardAnimToken++;
@@ -488,9 +595,9 @@ function placeMapBubble(anchorX, anchorY) {
   const bubble = document.getElementById('badgeBubble');
   if (!bubble) return;
 
-  const currentTransform = d3.zoomTransform(State.mapViewState.svg.node());
-  bubble.style.left = `${currentTransform.x + anchorX * currentTransform.k}px`;
-  bubble.style.top = `${currentTransform.y + anchorY * currentTransform.k}px`;
+  const transform = d3.zoomTransform(State.mapViewState.svg.node());
+  bubble.style.left = `${transform.x + anchorX * transform.k}px`;
+  bubble.style.top = `${transform.y + anchorY * transform.k}px`;
 }
 
 function showMapBubbleByProvince(provinceName, anchorX, anchorY) {
@@ -517,6 +624,7 @@ function showMapBubbleByProvince(provinceName, anchorX, anchorY) {
   }
 
   bubble.innerHTML = `
+    <md-elevation></md-elevation>
     <div class="map-bubble-scroll">
       <h3 class="map-bubble-title">${Utils.escapeHTML(provinceName)} · ${rows.length} 个群</h3>
       ${rows.slice(0, 12).map(item => `
@@ -609,11 +717,16 @@ function renderChinaMap() {
   const h = mapEl.clientHeight || window.innerHeight;
   svgEl.innerHTML = '';
 
-  const fitScale = Math.min(w / CONFIG.BASE_WIDTH, h / CONFIG.BASE_HEIGHT) * 0.95;
+  const card = document.getElementById('selectedCard');
+  // Keep the map readable even when the user temporarily expands the sheet.
+  const visibleHeight = Utils.isMobileViewport() && card
+    ? Math.max(h * 0.5, card.getBoundingClientRect().top - mapEl.getBoundingClientRect().top)
+    : h;
+  const fitScale = Math.min(w / CONFIG.BASE_WIDTH, visibleHeight / CONFIG.BASE_HEIGHT) * 0.95;
   const offsetX = (w - CONFIG.BASE_WIDTH * fitScale) / 2;
-  const offsetY = (h - CONFIG.BASE_HEIGHT * fitScale) / 2;
+  const offsetY = (visibleHeight - CONFIG.BASE_HEIGHT * fitScale) / 2;
 
-  china().width(w).height(h).scale(1).language('cn').colorDefault('#d9f3ff').colorLake('#ffffff').draw('#mapSvg');
+  china().width(w).height(h).scale(1).language('cn').colorDefault(MapUtils.colorByCount(0, 1)).colorLake('#ffffff').draw('#mapSvg');
 
   const svg = d3.select('#mapSvg');
   const g = svg.select('g');
@@ -675,18 +788,14 @@ function renderChinaMap() {
     g.selectAll('.province').classed('selected', d => Utils.normalizeProvinceName(d.name) === State.selectedProvinceKey);
   }
 
-  const zoom = d3.zoom()
-    .scaleExtent([fitScale, fitScale * 12])
+  const zoom = d3.zoom().scaleExtent([fitScale, fitScale * 12])
     .on('zoom', (event) => {
-      const { x, y, k } = event.transform;
-      g.attr('transform', `translate(${x},${y}) scale(${k})`);
+      g.attr('transform', event.transform);
       if (State.activeBubbleState) placeMapBubble(State.activeBubbleState.anchorX, State.activeBubbleState.anchorY);
     });
 
-  svg.call(zoom)
-    .call(zoom.transform, d3.zoomIdentity.translate(offsetX, offsetY).scale(fitScale))
-    .on('dblclick.zoom', null);
-  g.attr('transform', `translate(${offsetX},${offsetY}) scale(${fitScale})`);
+  svg.call(zoom).on('dblclick.zoom', null);
+  svg.call(zoom.transform, d3.zoomIdentity.translate(offsetX, offsetY).scale(fitScale));
 
   State.mapViewState = { svg, g, zoom, width: w, height: h, minScale: fitScale, maxScale: fitScale * 12, baseScale: fitScale, baseTranslate: [offsetX, offsetY] };
   if (State.activeBubbleState) placeMapBubble(State.activeBubbleState.anchorX, State.activeBubbleState.anchorY);
@@ -695,7 +804,7 @@ function renderChinaMap() {
 // ==========================================
 // 6. 数据请求 (Data Fetching)
 // ==========================================
-async function reloadBandoriData() {
+async function reloadProjectData() {
   let rows = [], source = 'none';
   try {
     const resp = await fetch(CONFIG.API_URL, { cache: 'no-store' });
@@ -797,12 +906,11 @@ function bindAllStaticEvents() {
     const nextScale = Math.max(minScale, Math.min(maxScale, currentTransform.k * factor));
     const center = [width / 2, height / 2];
     const nextTransform = d3.zoomIdentity
+      .translate(currentTransform.x, currentTransform.y)
+      .scale(currentTransform.k)
       .translate(center[0], center[1])
-      .scale(nextScale)
-      .translate(
-        -(center[0] - currentTransform.x) / currentTransform.k,
-        -(center[1] - currentTransform.y) / currentTransform.k
-      );
+      .scale(nextScale / currentTransform.k)
+      .translate(-center[0], -center[1]);
     svg.call(zoom.transform, nextTransform);
   };
 
@@ -818,8 +926,9 @@ function bindAllStaticEvents() {
       State.developerModeEnabled = !State.developerModeEnabled;
       State.resetClickBurstCount = 0;
       const btn = document.getElementById('resetViewBtn');
-      if(btn) {
-         btn.textContent = State.developerModeEnabled ? '重置（开发者）' : '重置';
+      if (btn) {
+         const labelEl = btn.querySelector('.btn-label') || btn;
+         labelEl.textContent = State.developerModeEnabled ? '重置（开发者）' : '重置';
          btn.title = State.developerModeEnabled ? '允许右键' : '禁止右键';
       }
     }
@@ -855,23 +964,24 @@ function bindAllStaticEvents() {
   // 6. 刷新数据
   const refreshBtn = document.getElementById('refreshApiBtn');
   refreshBtn?.addEventListener('click', async () => {
-    refreshBtn.textContent = '刷新中...';
+    const labelEl = refreshBtn.querySelector('.btn-label') || refreshBtn;
+    labelEl.textContent = '刷新中...';
     refreshBtn.disabled = true;
-    await reloadBandoriData();
+    await reloadProjectData();
     refreshBtn.disabled = false;
-    refreshBtn.textContent = '刷新数据';
+    labelEl.textContent = '刷新数据';
     refreshBtn.classList.remove('show');
   });
 
   // 7. Intro 与反馈模态框
-  document.getElementById('introCloseBtn')?.addEventListener('click', () => document.getElementById('introCard')?.classList.add('collapsed'));
-  document.getElementById('introExpandBtn')?.addEventListener('click', () => document.getElementById('introCard')?.classList.remove('collapsed'));
+  document.getElementById('introCloseBtn')?.addEventListener('click', () => setIntroCollapsed(true));
+  document.getElementById('introExpandBtn')?.addEventListener('click', () => setIntroCollapsed(false));
   
   const invertSwitch = document.getElementById('invertCtrlSwitch');
   invertSwitch?.addEventListener('change', () => {
-    State.invertCtrlBubble = !!invertSwitch.checked;
+    State.invertCtrlBubble = !!invertSwitch.selected;
     const label = document.getElementById('invertCtrlLabel');
-    if(label) label.textContent = State.invertCtrlBubble ? '反转操作（已开启）' : '反转操作（默认关）';
+    if (label) label.textContent = State.invertCtrlBubble ? '反转操作（已开启）' : '反转操作（默认关）';
   });
 
   const themeSwitch = document.getElementById('themeSwitch');
@@ -887,9 +997,8 @@ function bindAllStaticEvents() {
   });
 
   const feedbackModal = document.getElementById('feedbackModal');
-  document.getElementById('feedbackModalBtn')?.addEventListener('click', () => { feedbackModal?.classList.add('open'); feedbackModal?.setAttribute('aria-hidden', 'false'); });
-  document.getElementById('feedbackModalClose')?.addEventListener('click', () => { feedbackModal?.classList.remove('open'); feedbackModal?.setAttribute('aria-hidden', 'true'); });
-  feedbackModal?.addEventListener('click', (e) => { if (e.target === feedbackModal) feedbackModal.classList.remove('open'); });
+  document.getElementById('feedbackModalBtn')?.addEventListener('click', () => feedbackModal?.show?.());
+  document.getElementById('feedbackModalClose')?.addEventListener('click', () => feedbackModal?.close?.());
 
   // 8. 右键菜单拦截
   document.addEventListener('contextmenu', (e) => {
@@ -933,7 +1042,8 @@ async function init() {
   bindAllStaticEvents(); // 仅绑定一次
   bindMobileSheetResize();
   applyMobileModeLayout();
-  await reloadBandoriData();
+  syncIntroA11y(document.getElementById('introCard')?.classList.contains('collapsed') || false);
+  await reloadProjectData();
 }
 
 // 监听窗口尺寸变化 (防抖)
